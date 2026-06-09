@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <direct.h>
 #include <io.h>
+#include <conio.h>
 #else // PLATFORM_POSIX
 #include <unistd.h>
 #include <sys/stat.h>

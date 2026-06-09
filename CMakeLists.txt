@@ -31,9 +31,13 @@ if(MSVC)
     target_link_libraries(${PROJECT_NAME} PRIVATE shlwapi)
 endif()
 
+# GCC/Clang settings (make char unsigned, required by main.h)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    target_compile_options(${PROJECT_NAME} PRIVATE -funsigned-char)
+endif()
+
 # MinGW settings (for cross-compilation or MinGW-w64 on Windows)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND WIN32)
-    target_compile_options(${PROJECT_NAME} PRIVATE -funsigned-char)
     target_link_libraries(${PROJECT_NAME} PRIVATE shlwapi)
 endif()
 

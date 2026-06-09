@@ -12,8 +12,13 @@ Provides unified interfaces for Windows and POSIX (Linux/macOS) platforms.
 
 #if defined(_WIN32) || defined(_WIN64)
     #define PLATFORM_WINDOWS
+    #include <windows.h>
+    #include <io.h>
 #else
     #define PLATFORM_POSIX
+    #include <unistd.h>
+    #include <sys/stat.h>
+    #include <sys/types.h>
 #endif
 
 // Path separator for the current platform
@@ -69,7 +74,7 @@ std::string get_executable_directory();
 
 #ifdef PLATFORM_WINDOWS
     using FileHandle = HANDLE;
-    constexpr FileHandle INVALID_FILE_HANDLE = INVALID_HANDLE_VALUE;
+    const FileHandle INVALID_FILE_HANDLE = INVALID_HANDLE_VALUE;
 #else // PLATFORM_POSIX
     using FileHandle = int;
     constexpr FileHandle INVALID_FILE_HANDLE = -1;
