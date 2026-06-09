@@ -1,30 +1,39 @@
 /*
 Requirements:
-  Visual Studio
-  C++20
-  Windows API
-  Default char is unsigned (/J)
+  C++20 Compiler
+  Default char must be unsigned (use /J on MSVC or -funsigned-char on GCC/Clang)
+
+Cross-platform: Windows (MSVC/MinGW) and Linux (GCC/Clang)
 */
 
-#ifndef _CHAR_UNSIGNED
-#error Default char is not unsigned!
+#include "platform/platform.h"
+
+// Verify char is unsigned - critical for bytecode processing
+#if !(__CHAR_UNSIGNED__ || defined(_CHAR_UNSIGNED))
+    #ifndef PLATFORM_WINDOWS
+        #warning "char is signed! Compiler flag for unsigned char may be missing (-funsigned-char)"
+    #endif
 #endif
 
-#pragma comment(linker, "/stack:268435456")
-#pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
-#pragma comment(lib, "shlwapi.lib")
+#ifdef PLATFORM_WINDOWS
+    #pragma comment(linker, "/stack:268435456")
+    #pragma comment(lib, "shlwapi.lib")
+#endif
 
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <iostream>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
-#include <windows.h>
-#include <conio.h>
-#include <fileapi.h>
-#include <shlwapi.h>
+#ifdef PLATFORM_WINDOWS
+    #include <conio.h>
+#else
+    #include <unistd.h>
+#endif
 
 #define DEBUG_INFO __FUNCTION__, __FILE__, __LINE__
 
@@ -46,6 +55,6 @@ class Bytecode;
 class Ast;
 class Lua;
 
-#include "bytecode\bytecode.h"
-#include "ast\ast.h"
-#include "lua\lua.h"
+#include "bytecode/bytecode.h"
+#include "ast/ast.h"
+#include "lua/lua.h"

@@ -1,4 +1,6 @@
 #include "main.h"
+#include "platform/platform.h"
+#include <cstdlib>
 
 struct Error {
 	const std::string message;
@@ -8,9 +10,7 @@ struct Error {
 	const std::string line;
 };
 
-static const HANDLE CONSOLE_OUTPUT = GetStdHandle(STD_OUTPUT_HANDLE);
-//static const HANDLE CONSOLE_INPUT = GetStdHandle(STD_INPUT_HANDLE);
-static bool isCommandLine;
+static bool isCommandLine = true;
 static bool isProgressBarActive = false;
 static uint32_t filesSkipped = 0;
 
@@ -43,39 +43,65 @@ static std::string string_to_lowercase(const std::string& string) {
 	return lowercaseString;
 }
 
-static void find_files_recursively(Directory& directory) {
-	WIN32_FIND_DATAA pathData;
-	HANDLE handle = FindFirstFileA((arguments.inputPath + directory.path + '*').c_str(), &pathData);
-	if (handle == INVALID_HANDLE_VALUE) return;
+static std::string get_file_extension(const std::string& filePath) {
+	size_t dotPos = filePath.find_last_of('.');
+	if (dotPos == std::string::npos) return "";
+	return filePath.substr(dotPos);
+}
 
-	do {
-		if (pathData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-			if (!std::strcmp(pathData.cFileName, ".") || !std::strcmp(pathData.cFileName, "..")) continue;
-			directory.folders.emplace_back(Directory{ .path = directory.path + pathData.cFileName + "\\" });
+static std::string get_file_name(const std::string& filePath) {
+	size_t slashPos = filePath.find_last_of("/\\");
+	if (slashPos == std::string::npos) return filePath;
+	return filePath.substr(slashPos + 1);
+}
+
+static std::string get_directory(const std::string& filePath) {
+	size_t slashPos = filePath.find_last_of("/\\");
+	if (slashPos == std::string::npos) return "";
+	return filePath.substr(0, slashPos + 1);
+}
+
+static void find_files_recursively(Directory& directory) {
+	std::vector<std::string> entries;
+	platform::get_directory_entries(arguments.inputPath + directory.path, entries);
+	
+	for (const auto& entry : entries) {
+		if (entry == "." || entry == "..") continue;
+		
+		std::string fullPath = arguments.inputPath + directory.path + entry;
+		
+		if (platform::is_directory(fullPath)) {
+			directory.folders.emplace_back(Directory{ .path = directory.path + entry + "/" });
 			find_files_recursively(directory.folders.back());
-			if (!directory.folders.back().files.size() && !directory.folders.back().folders.size()) directory.folders.pop_back();
+			if (!directory.folders.back().files.size() && !directory.folders.back().folders.size()) {
+				directory.folders.pop_back();
+			}
 			continue;
 		}
 
-		if (!arguments.extensionFilter.size() || arguments.extensionFilter == string_to_lowercase(PathFindExtensionA(pathData.cFileName))) directory.files.emplace_back(pathData.cFileName);
-	} while (FindNextFileA(handle, &pathData));
-
-	FindClose(handle);
+		if (!arguments.extensionFilter.size() || 
+		    arguments.extensionFilter == string_to_lowercase(get_file_extension(entry))) {
+			directory.files.emplace_back(entry);
+		}
+	}
 }
 
 static bool decompile_files_recursively(const Directory& directory) {
-	CreateDirectoryA((arguments.outputPath + directory.path).c_str(), NULL);
+	platform::create_directories(arguments.outputPath + directory.path);
 	std::string outputFile;
 
 	for (uint32_t i = 0; i < directory.files.size(); i++) {
 		outputFile = directory.files[i];
-		PathRemoveExtensionA(outputFile.data());
-		outputFile = outputFile.c_str();
+		size_t dotPos = outputFile.find_last_of('.');
+		if (dotPos != std::string::npos) {
+			outputFile = outputFile.substr(0, dotPos);
+		}
 		outputFile += ".lua";
 
 		Bytecode bytecode(arguments.inputPath + directory.path + directory.files[i]);
 		Ast ast(bytecode, arguments.ignoreDebugInfo, arguments.minimizeDiffs);
-		Lua lua(bytecode, ast, arguments.outputPath + directory.path + outputFile, arguments.forceOverwrite, arguments.minimizeDiffs, arguments.unrestrictedAscii);
+		Lua lua(bytecode, ast, arguments.outputPath + directory.path + outputFile, 
+		        arguments.forceOverwrite, arguments.minimizeDiffs, arguments.unrestrictedAscii);
 
 		try {
 			print("--------------------\nInput file: " + bytecode.filePath + "\nReading bytecode...");
@@ -94,20 +120,28 @@ static bool decompile_files_recursively(const Directory& directory) {
 				continue;
 			}
 
-			switch (MessageBoxA(NULL, ("Error running " + error.function + "\nSource: " + error.source + ":" + error.line + "\n\nFile: " + error.filePath + "\n\n" + error.message).c_str(),
-				PROGRAM_NAME, MB_ICONERROR | MB_CANCELTRYCONTINUE | MB_DEFBUTTON3)) {
-			case IDCANCEL:
-				return false;
-			case IDTRYAGAIN:
+			print("\nError running " + error.function + "\nSource: " + error.source + ":" + error.line + 
+			      "\nFile: " + error.filePath + "\n\n" + error.message);
+			print("Options: [C]ancel, [R]etry, [S]kip file");
+			
+			char choice;
+			while (true) {
+				print("Enter choice (C/R/S): ");
+				std::cin >> choice;
+				choice = tolower(choice);
+				if (choice == 'c' || choice == 'r' || choice == 's') break;
+			}
+			
+			if (choice == 'c') return false;
+			if (choice == 'r') {
 				print("Retrying...");
 				i--;
 				continue;
-			case IDCONTINUE:
-				print("File skipped.");
-				filesSkipped++;
 			}
+			print("File skipped.");
+			filesSkipped++;
 		} catch (...) {
-			MessageBoxA(NULL, std::string("Unknown exception\n\nFile: " + bytecode.filePath).c_str(), PROGRAM_NAME, MB_ICONERROR | MB_OK);
+			print("\nUnknown exception in file: " + std::string(arguments.inputPath + directory.path + directory.files[i]));
 			throw;
 		}
 	}
@@ -122,9 +156,7 @@ static bool decompile_files_recursively(const Directory& directory) {
 static char* parse_arguments(const int& argc, char** const& argv) {
 	if (argc < 2) return nullptr;
 	arguments.inputPath = argv[1];
-#ifndef _DEBUG
-	if (!isCommandLine) return nullptr;
-#endif
+	
 	bool isInputPathSet = true;
 
 	if (arguments.inputPath.size() && arguments.inputPath.front() == '-') {
@@ -215,28 +247,15 @@ static char* parse_arguments(const int& argc, char** const& argv) {
 
 static void wait_for_exit() {
 	if (isCommandLine) return;
-	print("Press any key to exit.");
-
-	while (!_kbhit()) {
-		Sleep(0);
-	};
+	print("Press Enter to exit.");
+	std::cin.get();
 }
 
 int main(int argc, char* argv[]) {
-	SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
-
-	{
-		HWND window = GetConsoleWindow();
-		DWORD consoleProcessId;
-		GetWindowThreadProcessId(window, &consoleProcessId);
-#ifdef _DEBUG
-		isCommandLine = false;
-#else
-		isCommandLine = consoleProcessId != GetCurrentProcessId();
-		if (!isCommandLine) SetWindowTextA(window, PROGRAM_NAME);
-#endif
-	}
-
+	// Determine if running from command line
+	// On Linux, we can check if stdin is a terminal
+	isCommandLine = !isatty(STDIN_FILENO) || argc > 1;
+	
 	print(std::string(PROGRAM_NAME) + "\nCompiled on " + __DATE__);
 	
 	if (parse_arguments(argc, argv)) {
@@ -246,7 +265,7 @@ int main(int argc, char* argv[]) {
 	
 	if (arguments.showHelp) {
 		print(
-			"Usage: luajit-decompiler-v2.exe INPUT_PATH [options]\n"
+			"Usage: luajit-decompiler-v2 INPUT_PATH [options]\n"
 			"\n"
 			"Available options:\n"
 			"  -h, -?, --help\t\tShow this message\n"
@@ -265,44 +284,30 @@ int main(int argc, char* argv[]) {
 	if (!arguments.inputPath.size()) {
 		print("No input path specified!");
 		if (isCommandLine) return EXIT_FAILURE;
-		arguments.inputPath.resize(MAX_PATH, NULL);
-		OPENFILENAMEA dialogInfo = {
-			.lStructSize = sizeof(OPENFILENAMEA),
-			.hwndOwner = NULL,
-			.lpstrFilter = NULL,
-			.lpstrCustomFilter = NULL,
-			.lpstrFile = arguments.inputPath.data(),
-			.nMaxFile = (DWORD)arguments.inputPath.size(),
-			.lpstrFileTitle = NULL,
-			.lpstrInitialDir = NULL,
-			.lpstrTitle = PROGRAM_NAME,
-			.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST,
-			.lpstrDefExt = NULL,
-			.FlagsEx = NULL
-		};
-		print("Please select a valid LuaJIT bytecode file.");
-		if (!GetOpenFileNameA(&dialogInfo)) return EXIT_FAILURE;
-		arguments.inputPath = arguments.inputPath.c_str();
+		
+		print("Please enter the path to a valid LuaJIT bytecode file: ");
+		std::getline(std::cin, arguments.inputPath);
+		if (arguments.inputPath.empty()) return EXIT_FAILURE;
 	}
 
-	DWORD pathAttributes;
+	// Normalize path separators to forward slashes
+	std::string normalizedInput = arguments.inputPath;
+	for (auto& c : normalizedInput) {
+		if (c == '\\') c = '/';
+	}
+	arguments.inputPath = normalizedInput;
 
 	if (!arguments.outputPath.size()) {
-		arguments.outputPath.resize(MAX_PATH);
-		GetModuleFileNameA(NULL, arguments.outputPath.data(), arguments.outputPath.size());
-		*PathFindFileNameA(arguments.outputPath.data()) = '\x00';
-		arguments.outputPath = arguments.outputPath.c_str();
-		arguments.outputPath += "output\\";
-		arguments.outputPath.shrink_to_fit();
+		// Get executable directory
+		std::string exeDir = platform::get_executable_directory();
+		arguments.outputPath = exeDir + "output/";
 	} else {
-		pathAttributes = GetFileAttributesA(arguments.outputPath.c_str());
-
-		if (pathAttributes == INVALID_FILE_ATTRIBUTES) {
+		if (!platform::path_exists(arguments.outputPath)) {
 			print("Failed to open output path: " + arguments.outputPath);
 			return EXIT_FAILURE;
 		}
 
-		if (!(pathAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+		if (!platform::is_directory(arguments.outputPath)) {
 			print("Output path is not a folder!");
 			return EXIT_FAILURE;
 		}
@@ -312,19 +317,19 @@ int main(int argc, char* argv[]) {
 		case '\\':
 			break;
 		default:
-			arguments.outputPath += '\\';
+			arguments.outputPath += '/';
 			break;
 		}
 	}
 
 	if (arguments.extensionFilter.size()) {
-		if (arguments.extensionFilter.front() != '.') arguments.extensionFilter.insert(arguments.extensionFilter.begin(), '.');
+		if (arguments.extensionFilter.front() != '.') {
+			arguments.extensionFilter.insert(arguments.extensionFilter.begin(), '.');
+		}
 		arguments.extensionFilter = string_to_lowercase(arguments.extensionFilter);
 	}
 
-	pathAttributes = GetFileAttributesA(arguments.inputPath.c_str());
-
-	if (pathAttributes == INVALID_FILE_ATTRIBUTES) {
+	if (!platform::path_exists(arguments.inputPath)) {
 		print("Failed to open input path: " + arguments.inputPath);
 		wait_for_exit();
 		return EXIT_FAILURE;
@@ -332,27 +337,27 @@ int main(int argc, char* argv[]) {
 
 	Directory root;
 
-	if (pathAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+	if (platform::is_directory(arguments.inputPath)) {
 		switch (arguments.inputPath.back()) {
 		case '/':
 		case '\\':
 			break;
 		default:
-			arguments.inputPath += '\\';
+			arguments.inputPath += '/';
 			break;
 		}
 
 		find_files_recursively(root);
 
 		if (!root.files.size() && !root.folders.size()) {
-			print("No files " + (arguments.extensionFilter.size() ? "with extension " + arguments.extensionFilter + " " : "") + "found in path: " + arguments.inputPath);
+			print("No files " + (arguments.extensionFilter.size() ? "with extension " + arguments.extensionFilter + " " : "") + 
+			      "found in path: " + arguments.inputPath);
 			wait_for_exit();
 			return EXIT_FAILURE;
 		}
 	} else {
-		root.files.emplace_back(PathFindFileNameA(arguments.inputPath.c_str()));
-		*PathFindFileNameA(arguments.inputPath.c_str()) = '\x00';
-		arguments.inputPath = arguments.inputPath.c_str();
+		root.files.emplace_back(get_file_name(arguments.inputPath));
+		arguments.inputPath = get_directory(arguments.inputPath);
 	}
 
 	try {
@@ -365,26 +370,15 @@ int main(int argc, char* argv[]) {
 		throw;
 	}
 
-#ifndef _DEBUG
-	print("--------------------\n" + (filesSkipped ? "Failed to decompile " + std::to_string(filesSkipped) + " file" + (filesSkipped > 1 ? "s" : "") + ".\n" : "") + "Done!");
+	print("--------------------\n" + (filesSkipped ? "Failed to decompile " + std::to_string(filesSkipped) + 
+	     " file" + (filesSkipped > 1 ? "s" : "") + ".\n" : "") + "Done!");
 	wait_for_exit();
-#endif
 	return EXIT_SUCCESS;
 }
 
 void print(const std::string& message) {
-	WriteConsoleA(CONSOLE_OUTPUT, (message + '\n').data(), message.size() + 1, NULL, NULL);
+	std::cout << message << std::flush;
 }
-
-/*
-std::string input() {
-	static char BUFFER[1024];
-
-	FlushConsoleInputBuffer(CONSOLE_INPUT);
-	DWORD charsRead;
-	return ReadConsoleA(CONSOLE_INPUT, BUFFER, sizeof(BUFFER), &charsRead, NULL) && charsRead > 2 ? std::string(BUFFER, charsRead - 2) : "";
-}
-*/
 
 void print_progress_bar(const double& progress, const double& total) {
 	static char PROGRESS_BAR[] = "\r[====================]";
@@ -395,7 +389,8 @@ void print_progress_bar(const double& progress, const double& total) {
 		PROGRESS_BAR[i + 2] = i < threshold ? '=' : ' ';
 	}
 
-	WriteConsoleA(CONSOLE_OUTPUT, PROGRESS_BAR, sizeof(PROGRESS_BAR) - 1, NULL, NULL);
+	fwrite(PROGRESS_BAR, 1, sizeof(PROGRESS_BAR) - 1, stdout);
+	fflush(stdout);
 	isProgressBarActive = true;
 }
 
@@ -403,11 +398,13 @@ void erase_progress_bar() {
 	static constexpr char PROGRESS_BAR_ERASER[] = "\r                      \r";
 
 	if (!isProgressBarActive) return;
-	WriteConsoleA(CONSOLE_OUTPUT, PROGRESS_BAR_ERASER, sizeof(PROGRESS_BAR_ERASER) - 1, NULL, NULL);
+	fwrite(PROGRESS_BAR_ERASER, 1, sizeof(PROGRESS_BAR_ERASER) - 1, stdout);
+	fflush(stdout);
 	isProgressBarActive = false;
 }
 
-void assert(const bool& assertion, const std::string& message, const std::string& filePath, const std::string& function, const std::string& source, const uint32_t& line) {
+void assert(const bool& assertion, const std::string& message, const std::string& filePath, 
+            const std::string& function, const std::string& source, const uint32_t& line) {
 	if (!assertion) throw Error{
 		.message = message,
 		.filePath = filePath,

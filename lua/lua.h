@@ -1,3 +1,5 @@
+#include "../platform/platform.h"
+
 class Lua {
 public:
 
@@ -38,7 +40,7 @@ private:
 	const bool forceOverwrite;
 	const bool minimizeDiffs;
 	const bool unrestrictedAscii;
-	HANDLE file = INVALID_HANDLE_VALUE;
+	FileHandle file = INVALID_FILE_HANDLE;
 	std::string writeBuffer;
 	uint32_t indentLevel = 0;
 	uint64_t prototypeDataLeft = 0;

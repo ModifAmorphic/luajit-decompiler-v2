@@ -1,4 +1,5 @@
-#include "..\main.h"
+#include "../main.h"
+#include <bit>
 
 Lua::Lua(const Bytecode& bytecode, const Ast& ast, const std::string& filePath, const bool& forceOverwrite, const bool& minimizeDiffs, const bool& unrestrictedAscii)
 	: bytecode(bytecode), ast(ast), filePath(filePath), forceOverwrite(forceOverwrite), minimizeDiffs(minimizeDiffs), unrestrictedAscii(unrestrictedAscii) {}
@@ -1004,28 +1005,29 @@ void Lua::write_indent() {
 void Lua::create_file() {
 #ifndef _DEBUG
 	if (!forceOverwrite) {
-		file = CreateFileA(filePath.c_str(), GENERIC_READ, NULL, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+		file = platform::file_open(filePath.c_str(), platform::FileAccess::Read);
 
-		if (file != INVALID_HANDLE_VALUE) {
-			close_file();
-			assert(MessageBoxA(NULL, ("The file " + filePath + " already exists.\n\nDo you want to overwrite it?").c_str(), PROGRAM_NAME, MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) == IDYES,
+		if (file != platform::INVALID_FILE_HANDLE) {
+			platform::file_close(file);
+			assert(platform::ui_show_error("The file " + filePath + " already exists.\n\nDo you want to overwrite it?", PROGRAM_NAME) == platform::ErrorAction::Retry,
 				"File already exists", filePath, DEBUG_INFO);
 		}
 	}
 #endif
-	file = CreateFileA(filePath.c_str(), GENERIC_WRITE, NULL, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
-	assert(file != INVALID_HANDLE_VALUE, "Unable to create file", filePath, DEBUG_INFO);
+	file = platform::file_open(filePath.c_str(), platform::FileAccess::Write);
+	assert(file != platform::INVALID_FILE_HANDLE, "Unable to create file", filePath, DEBUG_INFO);
 }
 
 void Lua::close_file() {
-	if (file == INVALID_HANDLE_VALUE) return;
-	CloseHandle(file);
-	file = INVALID_HANDLE_VALUE;
+	if (file == platform::INVALID_FILE_HANDLE) return;
+	platform::file_close(file);
+	file = platform::INVALID_FILE_HANDLE;
 }
 
 void Lua::write_file() {
-	DWORD charsWritten = 0;
-	assert(WriteFile(file, writeBuffer.data(), writeBuffer.size(), &charsWritten, NULL) && !(writeBuffer.size() - charsWritten), "Failed writing to file", filePath, DEBUG_INFO);
+	size_t bytesWritten = 0;
+	platform::file_write(file, writeBuffer.data(), writeBuffer.size(), bytesWritten);
+	assert(bytesWritten == writeBuffer.size(), "Failed writing to file", filePath, DEBUG_INFO);
 	writeBuffer.clear();
 	writeBuffer.shrink_to_fit();
 }

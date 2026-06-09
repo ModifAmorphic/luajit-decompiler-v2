@@ -1,3 +1,5 @@
+#include "../platform/platform.h"
+
 class Bytecode {
 public:
 
@@ -8,9 +10,9 @@ public:
 	struct TableNode;
 	struct VariableInfo;
 	struct Instruction;
-	#include "prototype.h"
 	#include "constants.h"
 	#include "instructions.h"
+	#include "prototype.h"
 
 	Bytecode(const std::string& filePath);
 	~Bytecode();
@@ -41,7 +43,7 @@ private:
 	uint32_t read_uleb128();
 	bool buffer_next_block();
 
-	HANDLE file = INVALID_HANDLE_VALUE;
+	FileHandle file = INVALID_FILE_HANDLE;
 	uint64_t fileSize = 0;
 	uint64_t bytesUnread = 0;
 	std::vector<uint8_t> fileBuffer;

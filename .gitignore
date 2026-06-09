@@ -399,3 +399,11 @@ FodyWeavers.xsd
 
 *.sln
 *.vcxproj*
+
+# CMake build artifacts
+build/
+out/
+cmake-build-*/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake

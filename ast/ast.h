@@ -1,20 +1,20 @@
 class Ast {
 private:
-
-	static constexpr uint32_t INVALID_ID = -1;
-
+ 
+ 	static constexpr uint32_t INVALID_ID = -1;
+ 
 	enum CONSTANT_TYPE {
 		INVALID_CONSTANT,
 		NIL_CONSTANT,
 		BOOL_CONSTANT,
 		NUMBER_CONSTANT
 	};
-
+ 
+	struct ConditionBuilder;
+ 
+public:
 	struct Local;
 	struct SlotScope;
-	struct ConditionBuilder;
-
-public:
 	struct Expression;
 	struct Constant;
 	struct Variable;
@@ -34,9 +34,9 @@ public:
 
 	Function* chunk = nullptr;
 
-private:
+	private:
 
-	#include "conditionBuilder.h";
+	#include "conditionBuilder.h"
 
 	struct BlockInfo {
 		uint32_t index = INVALID_ID;
