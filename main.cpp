@@ -21,6 +21,7 @@ static struct {
 	bool ignoreDebugInfo = false;
 	bool minimizeDiffs = false;
 	bool unrestrictedAscii = false;
+	bool useChunknames = false;
 	std::string inputPath;
 	std::string outputPath;
 	std::string extensionFilter;
@@ -86,26 +87,118 @@ static void find_files_recursively(Directory& directory) {
 	}
 }
 
+static std::string sanitize_path(const std::string& path) {
+	std::string sanitized;
+	sanitized.reserve(path.size());
+	for (char c : path) {
+		if (c == '\\' ? false : (unsigned char)c < 0x20) continue;
+		switch (c) {
+		case '\\': sanitized += '/'; break;
+		default:   sanitized += c; break;
+		}
+	}
+	// Strip leading slashes
+	size_t start = sanitized.find_first_not_of('/');
+	if (start == std::string::npos) return "";
+	return sanitized.substr(start);
+}
+
 static bool decompile_files_recursively(const Directory& directory) {
 	platform::create_directories(arguments.outputPath + directory.path);
 	std::string outputFile;
 
 	for (uint32_t i = 0; i < directory.files.size(); i++) {
-		outputFile = directory.files[i];
-		size_t dotPos = outputFile.find_last_of('.');
-		if (dotPos != std::string::npos) {
-			outputFile = outputFile.substr(0, dotPos);
-		}
-		outputFile += ".lua";
+		std::string outputFilePath;
 
 		Bytecode bytecode(arguments.inputPath + directory.path + directory.files[i]);
+
+		if (arguments.useChunknames) {
+			// Read bytecode header to get chunkname
+			try {
+				bytecode();
+			} catch (const Error& error) {
+				erase_progress_bar();
+				if (arguments.silentAssertions) {
+					print("\nError running " + error.function + "\nSource: " + error.source + ":" + error.line + "\n\n" + error.message);
+					filesSkipped++;
+					continue;
+				}
+				print("\nError running " + error.function + "\nSource: " + error.source + ":" + error.line +
+				      "\nFile: " + error.filePath + "\n\n" + error.message);
+				print("Options: [C]ancel, [R]etry, [S]kip file");
+				char choice;
+				while (true) {
+					print("Enter choice (C/R/S): ");
+					std::cin >> choice;
+					choice = tolower(choice);
+					if (choice == 'c' || choice == 'r' || choice == 's') break;
+				}
+				if (choice == 'c') return false;
+				if (choice == 'r') {
+					print("Retrying...");
+					i--;
+					continue;
+				}
+				print("File skipped.");
+				filesSkipped++;
+				continue;
+			} catch (...) {
+				print("\nUnknown exception reading bytecode header in file: " + std::string(arguments.inputPath + directory.path + directory.files[i]));
+				if (arguments.silentAssertions) {
+					filesSkipped++;
+					continue;
+				}
+				throw;
+			}
+
+			if (bytecode.header.chunkname.size() > 0 && bytecode.header.chunkname[0] == '@') {
+				// Strip the '@' prefix and use as output path
+				std::string chunkPath = sanitize_path(bytecode.header.chunkname.substr(1));
+				if (chunkPath.size()) {
+					outputFilePath = arguments.outputPath + chunkPath;
+				}
+			}
+
+			if (outputFilePath.empty()) {
+				// Empty chunkname (stripped bytecode) or no '@' prefix: use unnamed/
+				outputFile = directory.files[i];
+				size_t dotPos = outputFile.find_last_of('.');
+				if (dotPos != std::string::npos) {
+					outputFile = outputFile.substr(0, dotPos);
+				}
+				outputFile += ".lua";
+				outputFilePath = arguments.outputPath + "unnamed/" + directory.path + outputFile;
+			}
+
+			// Ensure output ends with .lua
+			if (outputFilePath.size() < 4 || outputFilePath.substr(outputFilePath.size() - 4) != ".lua") {
+				outputFilePath += ".lua";
+			}
+
+			// Create parent directories
+			std::string parentDir = get_directory(outputFilePath);
+			if (parentDir.size()) {
+				platform::create_directories(parentDir);
+			}
+		} else {
+			outputFile = directory.files[i];
+			size_t dotPos = outputFile.find_last_of('.');
+			if (dotPos != std::string::npos) {
+				outputFile = outputFile.substr(0, dotPos);
+			}
+			outputFile += ".lua";
+			outputFilePath = arguments.outputPath + directory.path + outputFile;
+		}
+
 		Ast ast(bytecode, arguments.ignoreDebugInfo, arguments.minimizeDiffs);
-		Lua lua(bytecode, ast, arguments.outputPath + directory.path + outputFile, 
+		Lua lua(bytecode, ast, outputFilePath, 
 		        arguments.forceOverwrite, arguments.minimizeDiffs, arguments.unrestrictedAscii);
 
 		try {
 			print("--------------------\nInput file: " + bytecode.filePath + "\nReading bytecode...");
-			bytecode();
+			if (!arguments.useChunknames) {
+				bytecode();
+			}
 			print("Building ast...");
 			ast();
 			print("Writing lua source...");
@@ -191,6 +284,9 @@ static char* parse_arguments(const int& argc, char** const& argv) {
 				} else if (argument == "minimize_diffs") {
 					arguments.minimizeDiffs = true;
 					continue;
+				} else if (argument == "organized") {
+					arguments.useChunknames = true;
+					continue;
 				} else if (argument == "output") {
 					if (i <= argc - 2) {
 						i++;
@@ -218,7 +314,10 @@ static char* parse_arguments(const int& argc, char** const& argv) {
 				case 'h':
 					arguments.showHelp = true;
 					continue;
-				case 'i':
+				case 'g':
+				arguments.useChunknames = true;
+				continue;
+			case 'i':
 					arguments.ignoreDebugInfo = true;
 					continue;
 				case 'm':
@@ -276,6 +375,7 @@ int main(int argc, char* argv[]) {
 			"  -f, --force_overwrite\t\tAlways overwrite existing files\n"
 			"  -i, --ignore_debug_info\tIgnore bytecode debug info\n"
 			"  -m, --minimize_diffs\t\tOptimize output formatting to help minimize diffs\n"
+			"  -g, --organized\t\tUse chunkname from bytecode to organize output files\n"
 			"  -u, --unrestricted_ascii\tDisable default UTF-8 encoding and string restrictions"
 		);
 		return EXIT_SUCCESS;

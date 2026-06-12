@@ -124,7 +124,9 @@ uint32_t file_get_size(FileHandle handle) {
 #ifdef PLATFORM_WINDOWS
     return GetFileSize(handle, nullptr);
 #else // PLATFORM_POSIX
-    return static_cast<uint32_t>(lseek(handle, 0, SEEK_END));
+    uint32_t size = static_cast<uint32_t>(lseek(handle, 0, SEEK_END));
+    lseek(handle, 0, SEEK_SET);
+    return size;
 #endif
 }
 
